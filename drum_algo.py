@@ -35,28 +35,51 @@ def soften(cls: str, window_verdict: str, cells, rim, f=None) -> str:
     return cls
 
 
-def classes(frames: list) -> list[str]:
-    """Клас litter_algo для кожного кадру; збій імпорту чи кадру дає 'error', а не виняток."""
+def states(frames: list) -> list[tuple[str, float | None, float | None]]:
+    """(клас litter_algo, f, f_top) для кожного кадру; збій імпорту чи кадру дає ('error', None, None), а не виняток.
+    f і f_top потрібні викликачеві, щоб не називати «кіт усередині» кадр, де вікно ледь перевалило поріг
+    (05.11.2026 17:12: порожній барабан, f 0.118, f_top 0.077 — а в кота в барабані f 0.57–0.83)."""
     global _locator
     with _lock:
         try:
-            from litter_algo.classify import decide, verdict
+            from litter_algo.classify import decide, top_f, verdict
             from litter_algo.locate import Locator
             if _locator is None:
                 _locator = Locator()
         except Exception as e:
             logger.error("drum_algo: litter_algo недоступний (%s: %s)", type(e).__name__, e)
-            return ["error"] * len(frames)
+            return [("error", None, None)] * len(frames)
         out = []
-        for f in frames:
+        for frame in frames:
             try:
-                a = _locator.analyze(f)
+                a = _locator.analyze(frame)
                 wv, f, _ = verdict(a)
-                out.append(soften(decide(wv, a["cells"], a["rim"], a["crop"]), wv, a["cells"], a["rim"], f))
+                ftop = float(top_f(a["crop"])) if a["crop"] is not None else None
+                out.append((soften(decide(wv, a["cells"], a["rim"], a["crop"]), wv, a["cells"], a["rim"], f), f, ftop))
             except Exception as e:
                 logger.error("drum_algo: збій на кадрі (%s: %s)", type(e).__name__, e)
-                out.append("error")
+                out.append(("error", None, None))
         return out
+
+
+def classes(frames: list) -> list[str]:
+    """Клас litter_algo для кожного кадру; збій імпорту чи кадру дає 'error', а не виняток."""
+    return [s[0] for s in states(frames)]
+
+
+F_INSIDE_MIN = 0.30      # те саме значення, що visit_drum.F_STRONG: «вікно справді зайняте».
+FTOP_INSIDE_MIN = 0.20   # або верхні 2/3 вікна (у кота в барабані f_top >= 0.229, у порожнього 95% <= 0.047)
+
+
+def evidence_ok(tail: list[tuple[str, float | None, float | None]]) -> bool:
+    """Чи є в хвості «inside» хоч один кадр із СИЛЬНОЮ ознакою зайнятого вікна (f або f_top).
+    Беремо максимум по хвосту, а не мінімум: сумнів тлумачимо на користь «кіт там є».
+    Без цієї перевірки «inside» міг постати з самого g, що перевалив поріг на 2 % через крайку кропа."""
+    fs = [f for _, f, _ in tail if f is not None]
+    ts = [t for _, _, t in tail if t is not None]
+    if not fs and not ts:
+        return True   # ознак не порахували — не нам вирішувати, лишаємо як було
+    return (max(fs) if fs else 0.0) >= F_INSIDE_MIN or (max(ts) if ts else 0.0) >= FTOP_INSIDE_MIN
 
 
 def analyze(frame):

@@ -1,7 +1,7 @@
 """Тести чистої логіки drum_algo.inside_run (без cv2): python3 -m unittest test_drum_algo"""
 import unittest
 
-from drum_algo import inside_run, soften
+from drum_algo import evidence_ok, inside_run, soften
 
 
 class InsideRunTest(unittest.TestCase):
@@ -59,6 +59,27 @@ class SoftenTest(unittest.TestCase):
     def test_missing_metrics(self):
         self.assertEqual(soften("blocking", "occupied", None, RIM_OK, F_CAT), "blocking")
         self.assertEqual(soften("blocking", "occupied", CELLS_OK, None, F_CAT), "blocking")
+
+
+class TestEvidence(unittest.TestCase):
+    """Сильна ознака зайнятого вікна для хвоста «inside» (05.11.2026)."""
+
+    def test_weak_window_is_not_inside(self):
+        # подія 05.11 17:12: порожній барабан, вікно «зайняте» лише через g на 2 % вище порога
+        self.assertFalse(evidence_ok([("inside", 0.118, 0.077), ("inside", 0.106, 0.071), ("inside", 0.111, 0.073)]))
+
+    def test_real_cat_passes(self):
+        self.assertTrue(evidence_ok([("inside", 0.566, 0.549)]))          # білий, 04.11 23:44
+        self.assertTrue(evidence_ok([("inside", 0.825, 0.792)]))          # 04.11 12:43
+        self.assertTrue(evidence_ok([("inside", 0.12, 0.25)]))            # сильний лише f_top
+        self.assertTrue(evidence_ok([("inside", 0.31, 0.05)]))            # сильний лише f
+
+    def test_max_over_tail_not_min(self):
+        """Сумнів — на користь «кіт там є»: досить одного сильного кадру в хвості."""
+        self.assertTrue(evidence_ok([("inside", 0.05, 0.02), ("inside", 0.60, 0.55)]))
+
+    def test_no_metrics_keeps_old_behaviour(self):
+        self.assertTrue(evidence_ok([("inside", None, None)]))
 
 
 if __name__ == "__main__":

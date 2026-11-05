@@ -94,5 +94,39 @@ class WindowState(unittest.TestCase):
         self.assertEqual((C.TOP_ROWS.start, C.TOP_ROWS.stop), (0, 32))
 
 
+class TestBlockMax(unittest.TestCase):
+    """g не має народжуватись із самої крайки кропа (05.11.2026)."""
+
+    def _df(self):
+        import numpy as np
+        return np.zeros((48, 64), np.float32)
+
+    def test_edge_ring_alone_gives_small_g(self):
+        """Відхилення лише у смужці по краю кропа (так виглядає край рамки вікна, що заліз у кроп)."""
+        df = self._df()
+        m = C.G_MARGIN
+        df[:m, :] = 1.0
+        df[-m:, :] = 1.0
+        df[:, :m] = 1.0
+        df[:, -m:] = 1.0
+        self.assertLess(C.block_max(df), C.G_MAX)
+
+    def test_cat_in_one_corner_still_caught(self):
+        """Кіт, що закрив лише куток вікна, лишається «зайнятим»: блоків як було, 12."""
+        df = self._df()
+        df[C.G_MARGIN:16, C.G_MARGIN:16] = 1.0
+        self.assertGreater(C.block_max(df), C.G_MAX)
+
+    def test_zero_margin_is_plain_block_mean(self):
+        import numpy as np
+        df = np.random.RandomState(0).rand(48, 64).astype(np.float32)
+        old_margin, old_w = C.G_MARGIN, C._G_W
+        try:
+            C.G_MARGIN, C._G_W = 0, None
+            self.assertAlmostEqual(C.block_max(df), float(df.reshape(3, 16, 4, 16).mean(axis=(1, 3)).max()), places=5)
+        finally:
+            C.G_MARGIN, C._G_W = old_margin, old_w
+
+
 if __name__ == "__main__":
     unittest.main()

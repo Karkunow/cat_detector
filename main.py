@@ -6,6 +6,7 @@ import logging
 import os
 import shutil
 import signal
+import sqlite3
 import time
 from datetime import datetime
 from pathlib import Path
@@ -131,9 +132,19 @@ async def main() -> None:
     processing = False   # іде classify_frames/сповіщення після події: еталони не підміняємо
 
     def recent_events() -> tuple[float | None, bool]:
-        """(час останньої події, чи остання подія за 6 год — «усередині» без наступного виходу/проходу)."""
+        """(час останньої події, чи остання подія за 6 год — «усередині» без наступного виходу/проходу).
+
+        Власне короткоживуче з'єднання лише на читання, а не спільне `conn`: цю функцію викликають
+        через asyncio.to_thread, тобто в ЧУЖОМУ потоці, а `conn` зроблено в головному. sqlite3 на це кидав
+        «SQLite objects created in a thread can only be used in that same thread», і сторож вирівнювання
+        з 26.10.2026 щохвилини падав у except — тобто завжди вважав, ніби «щойно була подія», і шаблон
+        положення камери не оновлювався ніколи (05.11.2026)."""
         try:
-            row = conn.execute("select timestamp, cat from events order by id desc limit 1").fetchone()
+            db = sqlite3.connect("file:%s?mode=ro" % storage.DB_PATH, uri=True, timeout=5)
+            try:
+                row = db.execute("select timestamp, cat from events order by id desc limit 1").fetchone()
+            finally:
+                db.close()
         except Exception:
             logger.exception("align_guard: events.db недоступна")
             return time.time(), True    # не знаємо — вважаємо «щойно була подія»

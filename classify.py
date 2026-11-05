@@ -252,13 +252,26 @@ def best_detection(detections: list[Detection], label: str, frame_shape=None) ->
 def drum_inside_confirmed(last3: list, config: dict) -> tuple[bool, int | None]:
     """Чи підтверджують останні спостереження барабана «кіт усередині»: (так/ні, довжина хвоста inside від litter_algo).
     Основне — litter_algo (config drum_algo, за замовчуванням true); якщо він збійнув або вимкнений, діють старі NCC-ознаки
-    (друге значення тоді None). Кіт ззовні (cat_outside) блокує в обох режимах. Кожне спостереження має мати "frame"."""
+    (друге значення тоді None). Кіт ззовні (cat_outside) блокує в обох режимах. Кожне спостереження має мати "frame".
+    Самого класу «inside» замало: потрібна ще сильна ознака зайнятого вікна (drum_algo.evidence_ok), інакше
+    «кіт усередині» народжується з 2 % перевищення порога g на порожньому барабані (05.11.2026 17:12)."""
     if len(last3) < 2 or any(o["cat_outside"] for o in last3):
         return False, None
     if config.get("drum_algo", True):
-        run = drum_algo.inside_run(drum_algo.classes([o["frame"] for o in last3]))
+        st = drum_algo.states([o["frame"] for o in last3])
+        run = drum_algo.inside_run([c for c, _, _ in st])
         if run is not None:
-            logging.getLogger(__name__).info("drum_algo: inside-хвіст %d з %d кадрів", run, len(last3))
+            log = logging.getLogger(__name__)
+            if run > 0 and not drum_algo.evidence_ok(st[-run:]):
+                # Вікно зайняте лише «на межі»: так буває від крайки кропа при зсуві камери на 1–2 px,
+                # а не від кота (05.11.2026 17:12 — порожній барабан, f 0.118, f_top 0.077, g 0.226 при порозі 0.22).
+                # visit_drum цю ж подію вже відкидав своїм F_STRONG — тепер обидві перевірки міряють однаково.
+                log.info("drum_algo: inside-хвіст %d з %d кадрів, але ознака слабка (f<=%.3f, f_top<=%.3f) — не «кіт усередині»",
+                         run, len(last3),
+                         max([f for _, f, _ in st[-run:] if f is not None], default=float("nan")),
+                         max([t for _, _, t in st[-run:] if t is not None], default=float("nan")))
+                return False, 0
+            log.info("drum_algo: inside-хвіст %d з %d кадрів", run, len(last3))
             return run > 0, run
         logging.getLogger(__name__).warning("drum_algo збійнув, перевіряємо старими NCC-ознаками")
     return (

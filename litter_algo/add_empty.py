@@ -24,7 +24,7 @@ import shutil
 import cv2
 import numpy as np
 
-from .classify import DIFF, F_MAX, G_MAX, MIN_LOCATE, TOP_ROWS, compare, decide, window_state
+from .classify import DIFF, F_MAX, G_MAX, MIN_LOCATE, TOP_ROWS, block_max, compare, decide, window_state
 from .locate import HERE, Locator
 
 LIB = os.path.join(HERE, "empty_exemplars.npz")
@@ -59,7 +59,7 @@ def verdict_with(ex, crop):
         df = np.abs(crop - e)
         f = float((df > DIFF).mean())
         if f < best[0]:
-            best = (f, float(df.reshape(3, 16, 4, 16).mean(axis=(1, 3)).max()))
+            best = (f, block_max(df))
     ftop = min(float((np.abs(crop[TOP_ROWS] - e[TOP_ROWS]) > DIFF).mean()) for e in ex)
     return best[0], best[1], ftop
 
