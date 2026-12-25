@@ -476,7 +476,10 @@ def promote(group: list[dict], mode: str, now: float, data_dir: Path = DATA_DIR,
         new_files[f"drum_ref_{m}.npy"], new_files[f"drum_ref_{m}_side.npy"], new_files[f"drum_ref_{m}_ratio.npy"] = grad, side, ratio
         new_files[f"drum_base_{m}.jpg"] = last_jpg
     new_files["drum_base_ir.jpg"] = last_jpg
-    if mode != "ir":
+    # Бічна смуга режиму ir історично бралася з денної промоції (раніше свого нічного еталона просто не було).
+    # 25.12.2026: тепер буває — і денна карта затирала нічну, після чого на порожніх НІЧНИХ кадрах side падав
+    # до 0.14 при порозі 0.45, тобто «біля лотка кіт». Пишемо лише тоді, коли свого нічного ще нема.
+    if mode != "ir" and not (data_dir / "drum_ref_ir_side.npy").exists():
         new_files["drum_ref_ir_side.npy"] = side
     sums = []
     for name, val in new_files.items():

@@ -159,6 +159,7 @@ async def main() -> None:
         if not ag.TEMPLATE_PATH.exists():
             shutil.copy(ag.DATA_DIR / "drum_base_irday.jpg", ag.TEMPLATE_PATH)
         tpl = ag.Template(cv2.imread(str(ag.TEMPLATE_PATH)))
+        tpl_mtime = ag.TEMPLATE_PATH.stat().st_mtime
         guard = ag.Guard(now=time.time(), prev=ag.read_state())
         ag.write_state(guard.to_dict(time.time()))
         last_cand = 0.0
@@ -167,6 +168,19 @@ async def main() -> None:
             await asyncio.sleep(ag.CFG["interval_s"])
             try:
                 now = time.time()
+                # Шаблон корпусу перезнятий збоку (litter-ref-auto після переїзду камери) — підхоплюємо сам.
+                # Інакше сторож тримав у пам'яті шаблон старого положення до перезапуску служби, і після
+                # кожного зсуву камери ночами висів LOST (12–14.12 і 21–22.12.2026), поки шаблон не міняли руками.
+                try:
+                    m_now = ag.TEMPLATE_PATH.stat().st_mtime
+                    if m_now != tpl_mtime:
+                        img = cv2.imread(str(ag.TEMPLATE_PATH))
+                        if img is not None:
+                            tpl, tpl_mtime = ag.Template(img), m_now
+                            guard.ref_poses = ag.load_ref_poses()
+                            logger.info("align_guard: шаблон %s перечитано (змінився на диску)", ag.TEMPLATE_PATH.name)
+                except OSError:
+                    pass
                 frames = [] if capturing else grabber.latest_frames(3)
                 cat = False
                 if frames:

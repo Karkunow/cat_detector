@@ -12,14 +12,39 @@ IRDAY_EMPTY = (50, 92)  # межі «порожньо» в сірому денн
 NCC_CAT = 0.55
 
 
-def frame_mode(frame) -> str:
+DOOR_IRDAY = 90   # запасний поріг яскравості смужки скла дверей, якщо висоту сонця порахувати не вдалось
+
+
+def sun_up(now=None) -> bool | None:
+    """Сонце над горизонтом (classify.sun_is_up). None — порахувати не вдалось.
+    Імпорт усередині функції: classify сам імпортує drum_check, на рівні модуля було б коло."""
+    try:
+        from classify import sun_is_up
+        return bool(sun_is_up(now))
+    except Exception:
+        return None
+
+
+def frame_mode(frame, now=None) -> str:
+    """Режим кадру: color / irday (день) / ir (ніч).
+
+    День і ніч визначає ВИСОТА СОНЦЯ, а не яскравість кадру (25.12.2026). Раніше тут стояла яскравість
+    смужки скла дверей із порогом 90, і це перестало працювати: медіана цієї смужки на нічних кадрах
+    виросла з 86–95 (листопад) до 148–164 (29.11–13.12) і 96–120 зараз, тож УСІ нічні кадри йшли як
+    «денні». Наслідок — нічні еталони (drum_ref_ir*) не обирались ніколи, кандидати на них перестали
+    набиратись 29.11, і нічна гілка просто вмерла. Поріг 90 і в листопаді стояв рівно посеред нічних
+    значень, тож поділ стрибав з кадру на кадр. Яскравість лишилась запасним шляхом — на випадок, коли
+    сонце порахувати не вдалось. `litter-ref-auto` рахує день/ніч саме так само, тепер вони згодні."""
     f = frame.astype(np.int16)
     spread = float(np.mean(np.abs(f[:, :, 0] - f[:, :, 1]) + np.abs(f[:, :, 1] - f[:, :, 2])))
     if spread >= 4.0:
         return "color"
+    sun = sun_up(now)
+    if sun is not None:
+        return "irday" if sun else "ir"
     h, w = frame.shape[:2]
     door = float(np.mean(cv2.cvtColor(frame[int(.083 * h):int(.61 * h), int(.828 * w):int(.992 * w)], cv2.COLOR_BGR2GRAY)))
-    return "irday" if door >= 90 else "ir"
+    return "irday" if door >= DOOR_IRDAY else "ir"
 
 
 def roi_brightness(frame, mode: str) -> float:
@@ -189,12 +214,17 @@ def align_to_base(frame, base):
     return align_with_shift(frame, base)[0]
 
 
-def frame_mode_shifted(frame, shift) -> str | None:
-    """Як frame_mode, але вікно дверей беремо там, де воно опинилось після зсуву камери; вийшло за кадр — None."""
+def frame_mode_shifted(frame, shift, now=None) -> str | None:
+    """Як frame_mode, але вікно дверей беремо там, де воно опинилось після зсуву камери; вийшло за кадр — None.
+    День/ніч тепер дає сонце (див. frame_mode), тож зсув на це не впливає взагалі; яскравість лишилась
+    запасним шляхом і саме для неї враховується зсув."""
     f = frame.astype(np.int16)
     spread = float(np.mean(np.abs(f[:, :, 0] - f[:, :, 1]) + np.abs(f[:, :, 1] - f[:, :, 2])))
     if spread >= 4.0:
         return "color"
+    sun = sun_up(now)
+    if sun is not None:
+        return "irday" if sun else "ir"
     h, w = frame.shape[:2]
     x1, x2 = int(.828 * w + shift[0]), int(.992 * w + shift[0])
     y1, y2 = int(.083 * h + shift[1]), int(.61 * h + shift[1])
@@ -202,7 +232,7 @@ def frame_mode_shifted(frame, shift) -> str | None:
         top = float(np.mean(cv2.cvtColor(frame[:int(.25 * h)], cv2.COLOR_BGR2GRAY)))
         return "irday" if top >= 140 else "ir"
     door = float(np.mean(cv2.cvtColor(frame[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)))
-    return "irday" if door >= 90 else "ir"
+    return "irday" if door >= DOOR_IRDAY else "ir"
 
 
 def load_refs() -> dict:
@@ -236,19 +266,21 @@ def save_ref(mode: str, ref: dict) -> None:
         os.replace(tmp, DATA_DIR / f"drum_ref_{mode}{s}.npy")
 
 
-def observe(frame, refs: dict) -> dict | None:
-    """NCC контурів барабана і бічної смуги до референса режиму кадру; None — референса режиму нема."""
-    return _observe(frame, refs)
+def observe(frame, refs: dict, now=None) -> dict | None:
+    """NCC контурів барабана і бічної смуги до референса режиму кадру; None — референса режиму нема.
+    now — момент зйомки кадру (день/ніч рахуються за сонцем); для живих кадрів не потрібен, потрібен
+    лише коли проганяємо архів, інакше архівному нічному кадру дістанеться денний еталон."""
+    return _observe(frame, refs, now)
 
 
-def _observe(frame, refs: dict) -> dict | None:
+def _observe(frame, refs: dict, now=None) -> dict | None:
     bases = [r["base"] for r in refs.values() if r.get("base")]
     shift = (0.0, 0.0)
     if bases:
         aligned, shift = align_with_shift(frame, bases[0])
     else:
         aligned = frame
-    mode = frame_mode_shifted(frame, shift) if bases else frame_mode(frame)
+    mode = frame_mode_shifted(frame, shift, now) if bases else frame_mode(frame, now)
     if mode is None:
         cands = [m for m in ("ir", "irday") if m in refs]
         results = [r for r in (_observe_mode(aligned, refs, m) for m in cands) if r]
